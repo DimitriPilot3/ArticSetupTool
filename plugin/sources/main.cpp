@@ -68,16 +68,40 @@ void    EnableSleep(void)
 	mcuHwcExit();
 }
 
+bool IsConnectedToWifi() {
+    u32 access_point;
+	return R_SUCCEEDED(ACU_GetWifiStatus(&access_point)) && access_point != 0;
+}
+
 void Start(void* arg) {
-    int res;
-    void* SOC_buffer = memalign(SOC_ALIGN, SOC_BUFFERSIZE);
-    if ((res = socInit((u32*)SOC_buffer, SOC_BUFFERSIZE)) != 0) {
-        free(SOC_buffer);
-        logger.Error("Server: Cannot initialize sockets");
+    if (R_FAILED(acInit())) {
+        logger.Error("Server: Failed to init AC service");
         return;
     }
+
+    void* SOC_buffer = memalign(SOC_ALIGN, SOC_BUFFERSIZE);
+    if (socInit((u32*)SOC_buffer, SOC_BUFFERSIZE) != 0) {
+        free(SOC_buffer);
+        logger.Error("Server: Failed to init socket service");
+        return;
+    }
+
+    bool waiting_for_wifi = false;
     while (should_run) {
         svcSleepThread(500000000);
+
+        if (IsConnectedToWifi()) {
+            waiting_for_wifi = false;
+        } else if (!waiting_for_wifi) {
+            logger.Info("Server: Waiting for a Wi-Fi connection...");
+            waiting_for_wifi = true;
+        }
+
+        if (waiting_for_wifi) {
+            continue;
+        }
+
+        int res;
         struct sockaddr_in servaddr = {0};
         listen_fd = socket(AF_INET, SOCK_STREAM, 0);
         if (listen_fd < 0) {
@@ -86,7 +110,7 @@ void Start(void* arg) {
         }
 
         if (!ArticProtocolServer::SetNonBlock(listen_fd, true)) {
-            logger.Error("Server:: Failed to set non-block");
+            logger.Error("Server: Failed to set non-block");
             close(listen_fd);
             listen_fd = -1;
             continue;
@@ -163,6 +187,8 @@ void Start(void* arg) {
             (*it)();
         }
     }
+
+    acExit();
     socExit();
     free(SOC_buffer);
 }
