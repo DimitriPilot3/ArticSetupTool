@@ -9,7 +9,7 @@
 #include "plgldr.h"
 #include "BCLIM.hpp"
 #include "logo.h"
-#include "plugin.h"
+#include "AzaharArticSetup_3gx.h"
 #include "3gx.h"
 
 Logger logger;
@@ -47,8 +47,10 @@ error:
 }
 
 bool extractPlugin() {
-    u32 expectedVersion = SYSTEM_VERSION(VERSION_MAJOR, VERSION_MINOR, VERSION_REVISION);
     bool plugin_needs_update = true;
+// In development builds, always overwrite the existing plugin file regardless of its current version.
+#if VERSION_MAJOR > 0
+    u32 expectedVersion = SYSTEM_VERSION(VERSION_MAJOR, VERSION_MINOR, VERSION_MICRO);
     FILE* f = fopen(artic_setup_plugin, "r");
     if (f) {
         _3gx_Header header;
@@ -58,17 +60,17 @@ bool extractPlugin() {
         }
     }
     if (f) fclose(f);
+#endif
 
     if (plugin_needs_update) {
         logger.Info("Updating Azahar Artic Setup plugin file");
-        f = fopen_mkdir(artic_setup_plugin, "w");
+        FILE* f = fopen_mkdir(artic_setup_plugin, "w");
         if (!f) {
             logger.Error("Cannot open plugin file");
             return false;
         }
-        int written = fwrite(plugin_AzaharArticSetup_3gx, 1, plugin_AzaharArticSetup_3gx_size, f);
-        fclose(f);
-        if (written != plugin_AzaharArticSetup_3gx_size) {
+        int written = fwrite(AzaharArticSetup_3gx, 1, AzaharArticSetup_3gx_size, f);
+        if (fclose(f) != 0 || written != AzaharArticSetup_3gx_size) {
             logger.Error("Cannot write plugin file");
             return false;
         }
@@ -133,6 +135,11 @@ bool checkEmulator() {
 	return out != 0;
 }
 
+bool checkWirelessEnabled(void) {
+	u8 wireless = (*(vu8 *)((0x10140000 | (1u << 31)) + 0x180));
+	return wireless & 1;
+}
+
 PrintConsole topScreenConsole, bottomScreenConsole;
 int transferedBytes = 0;
 void Main() {
@@ -159,16 +166,23 @@ void Main() {
     {
         CTRPluginFramework::BCLIM((void*)__data_logo_bin, __data_logo_bin_size).Render(CTRPluginFramework::Rect<int>((320 - 128) / 2, (240 - 128) / 2, 128, 128));
     }
-    logger.Raw(false, "\n      Azahar Artic Setup v%d.%d.%d\n", VERSION_MAJOR, VERSION_MINOR, VERSION_REVISION);
+    logger.Raw(false, "\n      Azahar Artic Setup v%d.%d.%d\n", VERSION_MAJOR, VERSION_MINOR, VERSION_MICRO);
     logger.Raw(false, isEmulator ? " " : "    Press A to launch setup tool.");
     logger.Raw(false, "    Press B or START to exit.");
     logger.Raw(true, "");
-    logger.Info("Welcome to Azahar Artic Setup Tool!\n    Only use this tool with Azahar Emulator\n\n    Check bottom screen for controls.");
+    logger.Info("Welcome to Azahar Artic Setup Tool!\n    Only use this tool with Azahar Emulator\n\n    Check bottom screen for controls.\n");
     
     if (isEmulator) {
-        logger.Error("This tool can only be used on a real console.");
+        logger.Error("This tool will not run on an emulator.\n    Please run it on your real console.");
+    } else if (!checkWirelessEnabled()) {
+        logger.Warning("Wireless communication is currently OFF.\n    Launching this tool will turn it ON.");
     }
 
+    // Dry scan all the inputs (in case some buttons on the console are stuck down, such as B or START)
+    hidScanInput();
+
+    int seconds_until_autolaunch = 25;
+    u64 next_second_tick = 0ull;
     bool do_jump = false;
     while (aptMainLoop())
 	{
@@ -182,17 +196,30 @@ void Main() {
             break;
         }
 
-        if ((kDown & KEY_A) && !isEmulator) {
-            logger.Info("Launching Azahar Artic Setup");
-            bool done = extractPlugin() && launchPlugin();
-            if (done) {
-                do_jump = true;
-                logger.Raw(true, "");
-                logger.Info("Done! Please wait...");
-                svcSleepThread(3000000000);
-                break;
-            } else {
-                logger.Error("Failed to launch Azahar Artic Setup");
+        if (!isEmulator) {
+            u64 tick;
+            if (seconds_until_autolaunch > 0 && (tick = svcGetSystemTick()) > next_second_tick) {
+                next_second_tick = tick + (1000ull * CPU_TICKS_PER_MSEC);
+                if (--seconds_until_autolaunch == 20) {
+                    logger.Info("Setup tool will launch in \x1b[s20 seconds...");
+                } else if (seconds_until_autolaunch > 0 && seconds_until_autolaunch < 20) {
+                    logger.Raw(true, "\x1b[u%2d\n", seconds_until_autolaunch);
+                }
+            }
+
+            if ((kDown & KEY_A) || seconds_until_autolaunch == 0) {
+                logger.Info("Launching Azahar Artic Setup");
+                bool done = extractPlugin() && launchPlugin();
+                if (done) {
+                    do_jump = true;
+                    logger.Raw(true, "");
+                    logger.Info("Done! Please wait...");
+                    svcSleepThread(3000000000);
+                    break;
+                } else {
+                    logger.Error("Failed to launch Azahar Artic Setup");
+                    seconds_until_autolaunch = -1;
+                }
             }
         }
 

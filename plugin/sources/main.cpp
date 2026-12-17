@@ -68,6 +68,15 @@ void    EnableSleep(void)
 	mcuHwcExit();
 }
 
+void    SetWirelessEnabled(bool enabled)
+{
+	if (R_FAILED(nwmExtInit()))
+		return;
+
+	NWMEXT_ControlWirelessEnabled(enabled);
+	nwmExtExit();
+}
+
 void Start(void* arg) {
     int res;
     void* SOC_buffer = memalign(SOC_ALIGN, SOC_BUFFERSIZE);
@@ -76,6 +85,9 @@ void Start(void* arg) {
         logger.Error("Server: Cannot initialize sockets");
         return;
     }
+
+    SetWirelessEnabled(true);
+
     while (should_run) {
         svcSleepThread(500000000);
         struct sockaddr_in servaddr = {0};
@@ -205,7 +217,7 @@ void Main() {
                         "  - X:      Show debug log             \n"
                         "  - Y:      Restart server             \n"
                         "  - START:  Exit                       \n"
-                        , VERSION_MAJOR, VERSION_MINOR, VERSION_REVISION);
+                        , VERSION_MAJOR, VERSION_MINOR, VERSION_MICRO);
     };
     
     print_bottom_info();
@@ -230,6 +242,9 @@ void Main() {
     
     DisableSleep();
     
+    // Dry scan all the inputs (in case some buttons are stuck down, such as B or START)
+    hidScanInput();
+
     while (aptMainLoop())
 	{
         if (reloadBottomText) {
